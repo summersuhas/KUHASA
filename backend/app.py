@@ -574,4 +574,20 @@ def reset_journey(journey_id: str):
     }
 
 
+if os.getenv("SERVE_FRONTEND") == "1":
+    from pathlib import Path
+    from fastapi.responses import FileResponse
+
+    site_dir = (Path(__file__).resolve().parent / "site").resolve()
+
+    @app.get("/{site_path:path}", include_in_schema=False)
+    def frontend_file(site_path: str):
+        candidate = (site_dir / site_path).resolve()
+        if candidate.is_relative_to(site_dir) and candidate.is_file():
+            return FileResponse(candidate)
+        if site_path == "" or site_path == "demo" or site_path.startswith("share/"):
+            return FileResponse(site_dir / "index.html", headers={"Cache-Control": "no-cache"})
+        raise HTTPException(status_code=404, detail="Not found")
+
+
 handler = Mangum(app)

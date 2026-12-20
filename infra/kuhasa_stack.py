@@ -57,7 +57,7 @@ class KuhasaStack(Stack):
             "TABLE_NAME": table.table_name,
             "TOPIC_ARN": topic.topic_arn,
             "BEDROCK_REGION": self.region,
-            "MODEL_ID": "amazon.nova-lite-v1:0",
+            "MODEL_ID": "apac.amazon.nova-lite-v1:0" if self.region == "ap-south-1" else "amazon.nova-lite-v1:0",
         }
 
         worker_dlq = sqs.Queue(
@@ -67,27 +67,49 @@ class KuhasaStack(Stack):
             encryption=sqs.QueueEncryption.SQS_MANAGED,
         )
 
-        api_fn = _lambda.DockerImageFunction(
-            self,
-            "KuhasaApiFunction",
-            code=_lambda.DockerImageCode.from_image_asset(backend_dir),
-            timeout=Duration.seconds(25),
-            memory_size=512,
-            environment=common_env,
-            log_retention=logs.RetentionDays.TWO_WEEKS,
-        )
+        zip_mode = str(self.node.try_get_context("lambda_zip")).lower() in ("true", "1", "yes")
+        gateway_frontend = str(self.node.try_get_context("gateway_frontend")).lower() in ("true", "1", "yes")
+        if gateway_frontend:
+            common_env["SERVE_FRONTEND"] = "1"
+        if zip_mode:
+            package_dir = Path(__file__).resolve().parent / "build" / "lambda"
+            if not (package_dir / "app.py").exists():
+                raise ValueError("Run python3 infra/package_lambda.py before deploying with lambda_zip=true")
+            code = _lambda.Code.from_asset(str(package_dir))
+            api_fn = _lambda.Function(
+                self, "KuhasaApiFunction", code=code,
+                runtime=_lambda.Runtime.PYTHON_3_12, handler="app.handler",
+                timeout=Duration.seconds(25), memory_size=512, environment=common_env,
+                log_retention=logs.RetentionDays.TWO_WEEKS,
+            )
+            worker_fn = _lambda.Function(
+                self, "KuhasaWorkerFunction", code=code,
+                runtime=_lambda.Runtime.PYTHON_3_12, handler="handler.lambda_handler",
+                timeout=Duration.seconds(25), memory_size=512, environment=common_env,
+                log_retention=logs.RetentionDays.TWO_WEEKS,
+            )
+        else:
+            api_fn = _lambda.DockerImageFunction(
+                self,
+                "KuhasaApiFunction",
+                code=_lambda.DockerImageCode.from_image_asset(backend_dir),
+                timeout=Duration.seconds(25),
+                memory_size=512,
+                environment=common_env,
+                log_retention=logs.RetentionDays.TWO_WEEKS,
+            )
 
-        worker_fn = _lambda.DockerImageFunction(
-            self,
-            "KuhasaWorkerFunction",
-            code=_lambda.DockerImageCode.from_image_asset(
-                backend_dir, cmd=["handler.lambda_handler"]
-            ),
-            timeout=Duration.seconds(25),
-            memory_size=512,
-            environment=common_env,
-            log_retention=logs.RetentionDays.TWO_WEEKS,
-        )
+            worker_fn = _lambda.DockerImageFunction(
+                self,
+                "KuhasaWorkerFunction",
+                code=_lambda.DockerImageCode.from_image_asset(
+                    backend_dir, cmd=["handler.lambda_handler"]
+                ),
+                timeout=Duration.seconds(25),
+                memory_size=512,
+                environment=common_env,
+                log_retention=logs.RetentionDays.TWO_WEEKS,
+            )
 
         for fn in (api_fn, worker_fn):
             table.grant_read_write_data(fn)
@@ -155,16 +177,21 @@ class KuhasaStack(Stack):
                 allow_headers=["*"],
             ),
         )
+        api_integration = integrations.HttpLambdaIntegration("ApiIntegration", api_fn)
         http_api.add_routes(
             path="/{proxy+}",
             methods=[apigwv2.HttpMethod.ANY],
-            integration=integrations.HttpLambdaIntegration("ApiIntegration", api_fn),
+            integration=api_integration,
         )
+        if gateway_frontend:
+            http_api.add_routes(path="/", methods=[apigwv2.HttpMethod.GET], integration=api_integration)
 
         api_url = http_api.url
         api_domain = api_url.replace("https://", "").replace("http://", "").rstrip("/")
 
         CfnOutput(self, "ApiUrl", value=api_url)
+        if gateway_frontend:
+            CfnOutput(self, "LiveUrl", value=api_url)
         CfnOutput(self, "TableName", value=table.table_name)
         CfnOutput(self, "TopicArn", value=topic.topic_arn)
         CfnOutput(self, "WorkerDlqArn", value=worker_dlq.queue_arn)
