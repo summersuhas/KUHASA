@@ -4,7 +4,7 @@
 
 KUHASA helps passengers navigating winter fog in North India assess a two-train journey. It weighs delays on both legs, the age of each update and the time needed to change platforms, then explains the connection risk and shows a backup when appropriate.
 
-[**Open live app**](https://nu2f7om5ih.execute-api.ap-south-1.amazonaws.com/) · [**Explore Scenario Studio**](https://nu2f7om5ih.execute-api.ap-south-1.amazonaws.com/demo) · [Run locally](#run-locally)
+[**Open live app**](https://nu2f7om5ih.execute-api.ap-south-1.amazonaws.com/) · [**Explore Scenario Studio**](https://nu2f7om5ih.execute-api.ap-south-1.amazonaws.com/demo) · [**Watch demo video**](https://youtu.be/jVyF3o9NoWM) · [Run locally](#run-locally)
 
 Built for **Winter Hacks 2026 · WeMakeDevs × AWS Builder Center**.
 
