@@ -30,7 +30,7 @@ def _risk(risk_pct, slack=3.0):
 def test_policy_file_matches_rendered_single_source_of_truth():
     from pathlib import Path
 
-    on_disk = (Path(cedar_guard.__file__).parent / "policies.cedar").read_text()
+    on_disk = (Path(cedar_guard.__file__).parent / "policies.cedar").read_text(encoding="utf-8")
     assert on_disk == render_policy()
 
 
@@ -128,7 +128,7 @@ def test_invalid_correlation_rejected():
 
 
 def test_no_duplicate_dict_keys_in_seed_catalogs():
-    tree = ast.parse(open(seed.__file__).read())
+    tree = ast.parse(open(seed.__file__, encoding="utf-8").read())
     for node in ast.walk(tree):
         if isinstance(node, ast.Dict):
             keys = [k.value for k in node.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)]
