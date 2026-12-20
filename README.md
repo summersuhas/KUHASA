@@ -3,7 +3,7 @@
 **Connection-risk intelligence for two-train journeys in North Indian winter fog.**
 Winter Hacks 2026 · WeMakeDevs × AWS Builder Center
 
-> **Live demo:** _add the `LiveUrl` printed by `cdk deploy` here_
+> **Live demo:** [KUHASA](https://nu2f7om5ih.execute-api.ap-south-1.amazonaws.com/) · [Scenario Studio](https://nu2f7om5ih.execute-api.ap-south-1.amazonaws.com/demo)
 > **Demo video (under 3 minutes):** _add the public/unlisted YouTube link here_
 > **Built on AWS:** API Gateway · Lambda · DynamoDB · SNS · EventBridge · Amazon Bedrock · Amazon Polly · CloudFront + S3 · Cedar (AWS open source) · AWS CDK
 
@@ -199,6 +199,20 @@ cdk deploy -c alert_email=you@example.com
 ```
 
 The stack prints five outputs: **`LiveUrl`** (CloudFront HTTPS URL for the whole app — frontend + `/api/*` proxy), `ApiUrl` (API Gateway endpoint), `TableName`, `TopicArn`, and `WorkerDlqArn` (dead-letter queue for failed scheduled evaluations). Confirm the SNS email subscription that arrives in your inbox before recording the demo.
+
+### API Gateway hosting fallback
+
+If CloudFront creation is unavailable, the app can serve its built frontend through the same regional API Gateway endpoint. This option packages Python 3.12 Linux dependencies as a Lambda ZIP and requires no Docker installation. Build the frontend first, then run from the repository root
+
+```bash
+python3 infra/package_lambda.py --with-frontend
+cd infra
+cdk deploy KuhasaFogShieldGatewayStack -c lambda_zip=true -c gateway_frontend=true -c host_frontend=false
+```
+
+Use the target account and region for CDK bootstrap and deployment. The fallback prints its API Gateway HTTPS endpoint as `LiveUrl`. It has no CloudFront CDN. Rebuild the package after changing frontend or backend code.
+
+The current Mumbai deployment uses the APAC Nova Lite inference profile. AWS returned `ValidationException: Operation not allowed` during verification, so explanations currently use the deterministic template. Check account access and inference quotas with AWS Support before relying on Bedrock-generated explanations.
 
 - Use `CDK_DEFAULT_REGION=us-east-1 cdk deploy ...` to pick a region explicitly; set `CDK_DEFAULT_ACCOUNT` if needed.
 - Deploy API only (skip frontend hosting): `cdk deploy -c host_frontend=false` (requires `frontend/dist` only when hosting is enabled).
