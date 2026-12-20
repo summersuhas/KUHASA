@@ -1,8 +1,12 @@
+import base64
 import math
 import os
 import time
 import uuid
-from typing import Optional
+from typing import Literal, Optional
+
+import boto3
+from botocore.config import Config
 
 from fastapi import FastAPI, HTTPException
 from fastapi.encoders import jsonable_encoder
@@ -10,7 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from mangum import Mangum
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from cedar_guard import (
     HIGH_RISK_PCT,
@@ -22,6 +26,7 @@ from cedar_guard import (
 from data_quality import assess_data_quality
 from handler import compute_result, ensure_seeded, evaluate, is_demo_journey_id
 from risk_engine import BASE_SD_MINS, STALE_SD_PER_MIN, calculate_connection_risk
+from observability import log_event
 import seed
 from storage import dec, get_storage, plain
 
@@ -89,6 +94,34 @@ class PairEvaluateInput(BaseModel):
     leg2_id: str = Field(..., min_length=1, max_length=48)
     fog_profile: Optional[str] = Field(None, max_length=48)
     passenger_buffer_mins: int = Field(0, ge=0, le=240)
+
+
+class SpeakInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    # Short cap keeps Polly cost bounded per request; the spoken verdict is ~2-3 sentences.
+    text: str = Field(..., min_length=1, max_length=400)
+    lang: Literal["en", "hi"]
+
+
+_POLLY_LANG = {"en": "en-IN", "hi": "hi-IN"}
+_polly_client = None
+
+
+def _polly_disabled():
+    return os.environ.get("DISABLE_POLLY", "").lower() in ("1", "true", "yes")
+
+
+def _get_polly():
+    global _polly_client
+    if _polly_client is None:
+        _polly_client = boto3.client(
+            "polly",
+            region_name=os.environ.get("POLLY_REGION", os.environ.get("AWS_REGION", "us-east-1")),
+            # Short timeouts, one attempt: the browser falls back to speechSynthesis instead of waiting.
+            config=Config(connect_timeout=2, read_timeout=4, retries={"max_attempts": 1, "mode": "standard"}),
+        )
+    return _polly_client
 
 
 def _alerts_for(journey_id):
@@ -222,13 +255,45 @@ def health():
     except Exception:
         storage_ok = False
     bedrock_disabled = os.environ.get("DISABLE_BEDROCK", "").lower() in ("1", "true", "yes")
+    polly_off = _IS_LOCAL or _polly_disabled()
     return {
         "ok": storage_ok,
         "mode": "local" if _IS_LOCAL else "aws",
         "storage": "local-json" if _IS_LOCAL else "dynamodb",
         "sns": "local-stub" if _IS_LOCAL else "aws-sns",
         "bedrock": "disabled" if bedrock_disabled else "configured",
+        "polly": "disabled" if polly_off else "configured",
         "model_version": "mvp-3",
+    }
+
+
+@app.post("/api/speak")
+def speak(body: SpeakInput):
+    """Read the passenger verdict aloud with Amazon Polly (neural Kajal, en-IN / hi-IN).
+
+    Returns base64 JSON so audio survives API Gateway + Mangum + CloudFront without
+    binary media-type configuration. 503 tells the browser to use speechSynthesis.
+    """
+    unavailable = JSONResponse(status_code=503, content={"source": "unavailable"})
+    if _IS_LOCAL or _polly_disabled():
+        return unavailable
+    try:
+        resp = _get_polly().synthesize_speech(
+            Engine="neural",
+            VoiceId="Kajal",
+            LanguageCode=_POLLY_LANG[body.lang],
+            OutputFormat="mp3",
+            Text=body.text,
+        )
+        audio = resp["AudioStream"].read()
+    except Exception as exc:  # noqa: BLE001 - any Polly failure must degrade to browser speech
+        log_event("speech_fallback", level="warning", reason=type(exc).__name__, lang=body.lang)
+        return unavailable
+    log_event("speech_synthesized", lang=body.lang, chars=len(body.text), audio_bytes=len(audio))
+    return {
+        "audio_b64": base64.b64encode(audio).decode("ascii"),
+        "content_type": "audio/mpeg",
+        "source": "polly",
     }
 
 

@@ -17,6 +17,7 @@ def test_health_reports_dependencies_and_mode():
     assert body["storage"] == "local-json"
     assert body["sns"] == "local-stub"
     assert body["bedrock"] == "disabled"  # conftest sets DISABLE_BEDROCK=1
+    assert body["polly"] == "disabled"  # conftest sets DISABLE_POLLY=1
     assert body["model_version"] == "mvp-3"
 
 
@@ -270,3 +271,63 @@ def test_default_demo_get_recovers_fresh_safe_baseline_after_aging():
     assert body["evaluation"]["risk"]["risk_percentage"] == 2.8
     assert body["evaluation"]["data_quality"]["max_leg_stale_mins"] < 15
     assert app_module._SNS.messages == []
+
+
+def test_speak_rejects_bad_input_at_trust_boundary():
+    for body in (
+        {"text": "Your connection is on track.", "lang": "fr"},
+        {"text": "x" * 401, "lang": "en"},
+        {"text": "", "lang": "en"},
+        {"text": "   ", "lang": "hi"},
+        {"lang": "en"},
+    ):
+        assert client.post("/api/speak", json=body).status_code == 422, body
+
+
+def test_speak_returns_503_when_polly_disabled_or_local():
+    r = client.post("/api/speak", json={"text": "Your connection is on track.", "lang": "en"})
+    assert r.status_code == 503
+    assert r.json() == {"source": "unavailable"}
+
+
+def test_speak_returns_base64_polly_audio(monkeypatch):
+    import base64
+    import io
+
+    import app as app_module
+
+    calls = []
+
+    class FakePolly:
+        def synthesize_speech(self, **kwargs):
+            calls.append(kwargs)
+            return {"AudioStream": io.BytesIO(b"ID3fake-mp3")}
+
+    monkeypatch.setattr(app_module, "_IS_LOCAL", False)
+    monkeypatch.setenv("DISABLE_POLLY", "0")
+    monkeypatch.setattr(app_module, "_get_polly", lambda: FakePolly())
+    r = client.post("/api/speak", json={"text": "  कनेक्शन सही है।  ", "lang": "hi"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["source"] == "polly"
+    assert body["content_type"] == "audio/mpeg"
+    assert base64.b64decode(body["audio_b64"]) == b"ID3fake-mp3"
+    assert calls == [
+        {
+            "Engine": "neural",
+            "VoiceId": "Kajal",
+            "LanguageCode": "hi-IN",
+            "OutputFormat": "mp3",
+            "Text": "कनेक्शन सही है।",
+        }
+    ]
+
+    # Any Polly failure degrades to the browser fallback instead of a 500.
+    class BrokenPolly:
+        def synthesize_speech(self, **kwargs):
+            raise RuntimeError("throttled")
+
+    monkeypatch.setattr(app_module, "_get_polly", lambda: BrokenPolly())
+    r = client.post("/api/speak", json={"text": "Your connection is on track.", "lang": "en"})
+    assert r.status_code == 503
+    assert r.json() == {"source": "unavailable"}

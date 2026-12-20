@@ -15,6 +15,7 @@ def isolated_app(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, "_SNS", sns)
     monkeypatch.setattr(app_module, "_IS_LOCAL", True)
     monkeypatch.setenv("DISABLE_BEDROCK", "1")
+    monkeypatch.setenv("DISABLE_POLLY", "1")
     explain.clear_cache()
     yield table, sns
     explain.clear_cache()

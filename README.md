@@ -5,7 +5,7 @@ Winter Hacks 2026 · WeMakeDevs × AWS Builder Center
 
 > **Live demo:** _add the `LiveUrl` printed by `cdk deploy` here_
 > **Demo video (under 3 minutes):** _add the public/unlisted YouTube link here_
-> **Built on AWS:** API Gateway · Lambda · DynamoDB · SNS · EventBridge · Amazon Bedrock · CloudFront + S3 · Cedar (AWS open source) · AWS CDK
+> **Built on AWS:** API Gateway · Lambda · DynamoDB · SNS · EventBridge · Amazon Bedrock · Amazon Polly · CloudFront + S3 · Cedar (AWS open source) · AWS CDK
 
 **Core thesis:** the risk engine calculates. Cedar enforces policy. Amazon Bedrock explains the calculated facts; it never decides.
 
@@ -37,6 +37,8 @@ Seven reproducible fixtures cover the state space: `safe`, `watch`, `high_risk`,
 In the passenger view the **journey board and connection verdict sit together above the fold**, followed by the train pickers, a clear **Extra time to change platforms** control, and the evidence sections. Each train shows the age of its last update (older updates widen uncertainty instead of making the estimate look more certain), and the probability distribution lives inside the expandable **Technical notes** section. On ALERT, the next action and simulated backup train appear directly in the verdict card.
 
 Changing the incoming train, onward destination, time-of-day fog profile, or extra platform-change time re-evaluates a fresh backend result immediately. Pair exploration (`POST /api/pair/evaluate`) is **stateless**: it computes a result without creating or mutating a shared journey row and never triggers an alert or SNS side effect, so two visitors checking the same pair cannot affect each other. Each browser tab gets its own isolated demo journey (`demo-<16 hex>`); opening `/demo` directly bootstraps that tab's session on first load. In Scenario Studio, fixture switches and the self-check sit below the passenger verdict, and the decision trace / raw JSON stay collapsed as a secondary tool for reviewers.
+
+**Tell my family:** a **Share with family** button next to the verdict sends a read-only `/share/<journey_id>` link (Web Share API, or a WhatsApp link / copy fallback) that shows the route, status, miss risk, data freshness, and backup train, and refreshes every 60 seconds. Tracked journeys are read with the side-effect-free `GET /api/journey/{id}`; stateless what-if pairs are shared as `/share/pair?l1=…&l2=…&fog=…&buf=…` and re-run `POST /api/pair/evaluate`, so sharing never creates or mutates a journey row.
 
 The UI also ships with an English/हिंदी toggle, a low-light "3 AM" view, a live freshness countdown, and periodic re-evaluation every 60 seconds while viewing the default passenger journey. Origin departure time is shown only when supplied by journey data; it is omitted rather than defaulted.
 
@@ -124,10 +126,11 @@ Request flow for the main passenger decision: `GET /api/trains` and `GET /api/jo
 | **Amazon SNS** | Publishes an email alert on a new ALERT/UNCERTAIN transition | `backend/handler.py` (`publish`), topic subscription via CDK `alert_email` context |
 | **Amazon EventBridge** | Evaluates the default journey every 5 minutes, including while nobody has the page open; failed invocations retry twice then land in an SQS dead-letter queue with a CloudWatch alarm | `KuhasaPeriodicEval` rule, `KuhasaWorkerDlq`, `KuhasaWorkerDlqAlarm` in `infra/kuhasa_stack.py` |
 | **Amazon Bedrock (Nova Lite)** | Writes the 2–3 sentence passenger explanation from verified JSON facts only; validated output, facts-hash cache, deterministic template fallback | `backend/explain.py` |
+| **Amazon Polly (neural voice Kajal)** | Reads the passenger verdict aloud in English (`en-IN`) or Hindi (`hi-IN`) for the **Listen** button; `POST /api/speak` caps text at 400 characters and returns base64 MP3, and the browser falls back to built-in speech synthesis when Polly is unavailable (local mode, `DISABLE_POLLY=1`, or an error) | `backend/app.py` (`/api/speak`) |
 | **Amazon CloudFront + Amazon S3** | Hosts the built React app and proxies `/api/*` to API Gateway on the same origin (SPA fallback for `/demo`) | `KuhasaSiteDistribution` / `KuhasaSiteBucket` in `infra/kuhasa_stack.py` |
 | **Cedar (AWS open source, via `cedarpy`)** | Deterministic forbid/permit policy evaluation | `backend/policies.cedar`, `backend/cedar_guard.py` |
 
-**Local mode (no AWS account):** FastAPI + an in-memory/JSON table + an in-memory SNS stub + the deterministic template explanation. `/api/health` reports `"local"` vs `"aws"`, and the UI labels local notifications as "logged locally" rather than delivered. The production code path is the same; only the storage/SNS/Bedrock adapters differ.
+**Local mode (no AWS account):** FastAPI + an in-memory/JSON table + an in-memory SNS stub + the deterministic template explanation. `/api/health` reports `"local"` vs `"aws"`, and the UI labels local notifications as "logged locally" rather than delivered. The production code path is the same; only the storage/SNS/Bedrock adapters differ. The **Listen** / **सुनें** button in the verdict reads the deterministic verdict (status, miss risk, backup train) aloud in the selected language, so a passenger on a dark, noisy platform does not have to read the screen; locally it uses the browser's speech synthesis.
 
 ## Repository layout
 
@@ -217,7 +220,7 @@ The EventBridge worker evaluates the default journey every 5 minutes; repeated i
 ```bash
 cd backend
 python test_engine.py    # 7/7 deterministic fixtures, exact Cedar reason sets
-python -m pytest -q      # 46 tests: API flow, isolation, boundaries, seed integrity, Bedrock validation, alert retries and feed freshness
+python -m pytest -q      # 50 tests: API flow, isolation, boundaries, seed integrity, Bedrock validation, alert retries and feed freshness
 cd ../frontend
 npm test                 # Vitest + Testing Library: reasons, dropdowns, components, accessibility, app session flow
 npm run build            # production bundle

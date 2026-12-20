@@ -98,6 +98,10 @@ class KuhasaStack(Stack):
                     resources=["*"],
                 )
             )
+        # Spoken verdict (/api/speak); only the API Lambda speaks.
+        api_fn.add_to_role_policy(
+            iam.PolicyStatement(actions=["polly:SynthesizeSpeech"], resources=["*"])
+        )
 
         events.Rule(
             self,

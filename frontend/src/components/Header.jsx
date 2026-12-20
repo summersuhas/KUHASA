@@ -28,6 +28,7 @@ export function Header({
         <a
           href="/"
           onClick={(e) => {
+            if (!onToggleDemo) return; // share view: plain link into the app
             e.preventDefault();
             if (isDemo) onToggleDemo(false);
           }}
@@ -59,7 +60,7 @@ export function Header({
 
         {/* Navigation Links */}
         <nav aria-label="Primary" className="hidden items-center gap-7 text-[13px] font-medium text-[#D6E0D8] md:flex">
-          {!isDemo ? (
+          {!onJumpSection ? null : !isDemo ? (
             <>
               <button
                 type="button"
@@ -119,18 +120,20 @@ export function Header({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => onToggleDemo(!isDemo)}
-            aria-pressed={isDemo}
-            className={`min-h-[40px] rounded-lg border px-3.5 py-1.5 text-xs font-medium transition-colors ${
-              isDemo
-                ? "border-[#F3EBDD] bg-[#F3EBDD] text-[#17382D]"
-                : "border-white/25 bg-transparent text-white hover:border-white/60 hover:bg-white/5"
-            }`}
-          >
-            {isDemo ? t("header.passengerView") : t("header.demoMode")}
-          </button>
+          {onToggleDemo && (
+            <button
+              type="button"
+              onClick={() => onToggleDemo(!isDemo)}
+              aria-pressed={isDemo}
+              className={`min-h-[40px] rounded-lg border px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                isDemo
+                  ? "border-[#F3EBDD] bg-[#F3EBDD] text-[#17382D]"
+                  : "border-white/25 bg-transparent text-white hover:border-white/60 hover:bg-white/5"
+              }`}
+            >
+              {isDemo ? t("header.passengerView") : t("header.demoMode")}
+            </button>
+          )}
         </div>
       </div>
     </header>

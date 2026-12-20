@@ -27,7 +27,7 @@ function SkeletonView() {
   );
 }
 
-function initialDarkMode() {
+export function initialDarkMode() {
   try {
     const saved = window.localStorage.getItem("kuhasa_theme");
     if (saved === "night") return true;
@@ -477,6 +477,22 @@ export default function App() {
   const status = data?.evaluation?.status || "UNCERTAIN";
   const pending = busy || recalculating;
 
+  // Pair what-ifs are stateless (no journey row to GET), so their share link
+  // carries the selection and the share view re-runs the same stateless evaluate.
+  const viewedJourneyId = data?.journey?.journey_id;
+  const shareUrl = viewedJourneyId
+    ? `${window.location.origin}/share/${
+        viewedJourneyId.startsWith("pair-")
+          ? `pair?${new URLSearchParams({
+              l1: selectedLeg1Id,
+              l2: selectedLeg2Id,
+              fog: activeFogProfile,
+              buf: String(passengerBuffer),
+            })}`
+          : encodeURIComponent(viewedJourneyId)
+      }`
+    : null;
+
   return (
     <MotionConfig reducedMotion="user">
       <div
@@ -550,6 +566,7 @@ export default function App() {
                   evaluation={data.evaluation}
                   journey={data.journey}
                   lang={lang}
+                  shareUrl={shareUrl}
                 />
               </div>
 

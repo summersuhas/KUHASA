@@ -1,9 +1,11 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { AlertCircle, Check, CheckCircle2, Copy, HelpCircle, ShieldAlert } from "lucide-react";
+import { AlertCircle, Check, CheckCircle2, Copy, HelpCircle, ShieldAlert, Square, Volume2 } from "lucide-react";
+import { apiFetch } from "../api.js";
 import { formatMinsToClock } from "../utils/format.js";
 import { translate } from "../utils/i18n.js";
 import { verdictReason } from "../utils/reasons.js";
+import { ShareButton } from "./ShareButton.jsx";
 
 const VERDICT_CONFIG = {
   SAFE: {
@@ -28,7 +30,7 @@ const VERDICT_CONFIG = {
   },
 };
 
-export function VerdictPanel({ evaluation, journey, lang = "en" }) {
+export function VerdictPanel({ evaluation, journey, lang = "en", shareUrl }) {
   const [copied, setCopied] = useState(false);
   const status = evaluation?.status || "UNCERTAIN";
   const risk = evaluation?.risk;
@@ -40,6 +42,75 @@ export function VerdictPanel({ evaluation, journey, lang = "en" }) {
   const reason = verdictReason(lang, evaluation);
   const hubName = journey?.transfer_name || "the transfer station";
   const hubCode = journey?.transfer_station || "—";
+  const [speaking, setSpeaking] = useState(false);
+  const [audioUnavailable, setAudioUnavailable] = useState(false);
+  const audioRef = useRef(null);
+  const speakRun = useRef(0);
+
+  function fallbackText() {
+    return t("verdict.nextActionFallback", {
+      label: fallback.label,
+      station: hubName,
+      code: hubCode,
+      time: formatMinsToClock(fallback.dep_min),
+    });
+  }
+
+  function spokenVerdict() {
+    const parts = [t(`verdict.${status}.headline`)];
+    if (risk) parts.push(`${t("verdict.missChance")}: ${risk.risk_percentage.toFixed(1)}%.`);
+    if (status === "ALERT") parts.push(fallback ? fallbackText() : t("verdict.nextActionNone"));
+    return parts.join(" ").slice(0, 400); // /api/speak caps text at 400 chars
+  }
+
+  function stopSpeaking() {
+    speakRun.current += 1; // invalidates any in-flight /api/speak response
+    audioRef.current?.pause();
+    audioRef.current = null;
+    window.speechSynthesis?.cancel();
+    setSpeaking(false);
+  }
+
+  useEffect(() => stopSpeaking, []);
+
+  async function handleListen() {
+    if (speaking) return stopSpeaking();
+    const run = ++speakRun.current;
+    const text = spokenVerdict();
+    const done = () => {
+      if (speakRun.current === run) setSpeaking(false);
+    };
+    setSpeaking(true);
+    try {
+      const res = await apiFetch("/api/speak", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, lang }),
+      });
+      if (!res.ok) throw new Error(`speak ${res.status}`);
+      const { audio_b64 } = await res.json();
+      if (speakRun.current !== run) return;
+      const audio = new Audio(`data:audio/mpeg;base64,${audio_b64}`);
+      audioRef.current = audio;
+      audio.onended = done;
+      await audio.play();
+    } catch {
+      if (speakRun.current !== run) return;
+      audioRef.current = null;
+      const synth = window.speechSynthesis;
+      if (!synth || typeof window.SpeechSynthesisUtterance !== "function") {
+        setAudioUnavailable(true);
+        setSpeaking(false);
+        return;
+      }
+      const utterance = new window.SpeechSynthesisUtterance(text);
+      utterance.lang = lang === "hi" ? "hi-IN" : "en-IN";
+      utterance.onend = done;
+      utterance.onerror = done;
+      synth.cancel();
+      synth.speak(utterance);
+    }
+  }
 
   function handleCopyUpdate() {
     const route = `${journey?.origin_station || "BSB"} -> ${hubCode} -> ${journey?.destination_station || "NDLS"}`;
@@ -49,14 +120,7 @@ export function VerdictPanel({ evaluation, journey, lang = "en" }) {
       t(`verdict.${status}.headline`),
     ];
     if (status === "ALERT" && fallback) {
-      lines.push(
-        t("verdict.nextActionFallback", {
-          label: fallback.label,
-          station: hubName,
-          code: hubCode,
-          time: formatMinsToClock(fallback.dep_min),
-        })
-      );
+      lines.push(fallbackText());
     }
     try {
       navigator.clipboard?.writeText(lines.join("\n"));
@@ -96,14 +160,31 @@ export function VerdictPanel({ evaluation, journey, lang = "en" }) {
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={handleCopyUpdate}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-[#D8D1C4] bg-white px-2.5 py-1 text-xs font-medium text-[#202C39] transition-colors hover:border-[#202C39]/40"
-          >
-            {copied ? <Check className="h-3.5 w-3.5 text-[#26765A]" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
-            <span>{copied ? t("verdict.copied") : t("verdict.copyUpdate")}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleListen}
+              disabled={audioUnavailable}
+              aria-label={t("verdict.listenAria")}
+              aria-pressed={speaking}
+              title={audioUnavailable ? t("verdict.listenUnavailable") : undefined}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-[#D8D1C4] bg-white px-2.5 py-1 text-xs font-medium text-[#202C39] transition-colors hover:border-[#202C39]/40 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {speaking ? <Square className="h-3.5 w-3.5" aria-hidden="true" /> : <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />}
+              <span>{speaking ? t("verdict.stop") : t("verdict.listen")}</span>
+            </button>
+            {shareUrl && (
+              <ShareButton url={shareUrl} evaluation={evaluation} journey={journey} lang={lang} />
+            )}
+            <button
+              type="button"
+              onClick={handleCopyUpdate}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-[#D8D1C4] bg-white px-2.5 py-1 text-xs font-medium text-[#202C39] transition-colors hover:border-[#202C39]/40"
+            >
+              {copied ? <Check className="h-3.5 w-3.5 text-[#26765A]" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
+              <span>{copied ? t("verdict.copied") : t("verdict.copyUpdate")}</span>
+            </button>
+          </div>
         </div>
 
         <h2 className="font-display text-xl font-semibold text-[#17382D] sm:text-2xl">
@@ -142,12 +223,7 @@ export function VerdictPanel({ evaluation, journey, lang = "en" }) {
             {fallback ? (
               <>
                 <p className="mt-1 text-sm font-medium leading-snug text-[#202C39]">
-                  {t("verdict.nextActionFallback", {
-                    label: fallback.label,
-                    station: hubName,
-                    code: hubCode,
-                    time: formatMinsToClock(fallback.dep_min),
-                  })}
+                  {fallbackText()}
                 </p>
                 <a
                   href="#alternative-plan"

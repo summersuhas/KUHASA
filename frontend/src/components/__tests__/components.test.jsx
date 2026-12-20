@@ -119,6 +119,42 @@ describe("VerdictPanel", () => {
     expect(screen.getByText("Unavailable")).toBeInTheDocument();
     expect(screen.getByText(/Required train data is missing/i)).toBeInTheDocument();
   });
+
+  it("reads the verdict via /api/speak and falls back to browser speech when Polly is unavailable", async () => {
+    const user = userEvent.setup();
+    const speak = vi.fn();
+    const fetchMock = vi.fn(async () => ({ ok: false, status: 503, json: async () => ({ source: "unavailable" }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("speechSynthesis", { speak, cancel: vi.fn() });
+    vi.stubGlobal(
+      "SpeechSynthesisUtterance",
+      vi.fn(function Utterance(text) {
+        this.text = text;
+      })
+    );
+    try {
+      render(<VerdictPanel evaluation={BASE_EVALUATION} journey={JOURNEY} lang="hi" />);
+      const button = screen.getByRole("button", { name: "निर्णय ज़ोर से सुनें" });
+      expect(button).toHaveAttribute("aria-pressed", "false");
+      await user.click(button);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, options] = fetchMock.mock.calls[0];
+      expect(url).toBe("/api/speak");
+      const sent = JSON.parse(options.body);
+      expect(sent.lang).toBe("hi");
+      expect(sent.text).toContain("किसी वैकल्पिक ट्रेन पर विचार करें।");
+      expect(sent.text).toContain("44.3%");
+
+      expect(speak).toHaveBeenCalledTimes(1);
+      expect(speak.mock.calls[0][0].lang).toBe("hi-IN");
+      expect(speak.mock.calls[0][0].text).toBe(sent.text);
+      expect(button).toHaveAttribute("aria-pressed", "true");
+      expect(button).toHaveTextContent("रोकें");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("RailwayRoute", () => {
