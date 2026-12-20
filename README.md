@@ -10,6 +10,10 @@ Built for **Winter Hacks 2026 · WeMakeDevs × AWS Builder Center**.
 
 ![KUHASA passenger view showing the journey board and connection verdict](docs/screenshots/passenger-view.png)
 
+## Demo video
+
+[![Watch the KUHASA Fog Shield demo video on YouTube](https://img.youtube.com/vi/jVyF3o9NoWM/maxresdefault.jpg)](https://youtu.be/jVyF3o9NoWM)
+
 ## The problem
 
 A passenger arrives at a fog-bound junction with a delayed incoming train and an onward train to catch. The last update may be 45 minutes old. A precise countdown can hide how little is actually known.
